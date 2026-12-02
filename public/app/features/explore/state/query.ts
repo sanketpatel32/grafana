@@ -295,6 +295,8 @@ export function cancelQueries(exploreId: string): ThunkResult<void> {
     dispatch(scanStopAction({ exploreId }));
     dispatch(cancelQueriesAction({ exploreId }));
     dispatch(cleanSupplementaryQueries(exploreId));
+    cancelPendingLogsUpdates(exploreId);
+    runQueriesInFlight.delete(exploreId);
   };
 }
 
@@ -566,207 +568,218 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
   'explore/runQueries',
   async ({ exploreId, preserveCache }, { dispatch, getState }) => {
     // A fresh query supersedes any loadMore/includeAdditionalLogs still in flight.
-    runQueriesInFlight.add(exploreId);
     cancelPendingLogsUpdates(exploreId);
 
     // Running cancel queries when Explore is scanning will cancel the scanning state
     if (!getState().explore?.panes[exploreId]?.scanning) {
+      // cancelQueries clears runQueriesInFlight too - set our own token after, not before.
       dispatch(cancelQueries(exploreId));
     }
 
-    const { defaultCorrelationEditorDatasource, scopedVars, showCorrelationEditorLinks } = await getCorrelationsData(
-      getState(),
-      exploreId
-    );
-    const correlations$ = getCorrelations(exploreId);
+    const runToken = Symbol();
+    runQueriesInFlight.set(exploreId, runToken);
+    // Only clears the marker if it's still this run's own token - an overlapping newer run may have replaced it.
+    const clearIfCurrentRun = () => {
+      runQueriesInFlight.delete(exploreId);
+    };
 
-    dispatch(updateTime({ exploreId }));
-
-    // We always want to clear cache unless we explicitly pass preserveCache parameter
-    if (preserveCache !== true) {
-      dispatch(clearCache(exploreId));
-    }
-
-    const exploreState = getState();
-    const exploreItemState = exploreState.explore.panes[exploreId]!;
-    const {
-      datasourceInstance,
-      containerWidth,
-      isLive: live,
-      range,
-      scanning,
-      queryResponse,
-      querySubscription,
-      refreshInterval,
-      absoluteRange,
-      cache,
-      supplementaryQueries,
-    } = exploreItemState;
-
-    let newQuerySource: Observable<ExplorePanelData>;
-    let newQuerySubscription: SubscriptionLike;
-
-    const queries = exploreItemState.queries.map((query) => ({
-      ...query,
-      datasource: query.datasource || datasourceInstance?.getRef(),
-    }));
-
-    if (datasourceInstance != null) {
-      handleHistory(dispatch, getState().explore, datasourceInstance, queries);
-    }
-
-    const cachedValue = getResultsFromCache(cache, absoluteRange);
-
-    // If we have results saved in cache, we are going to use those results instead of running queries
-    if (cachedValue) {
-      newQuerySource = combineLatest([of(cachedValue), correlations$]).pipe(
-        mergeMap(([data, correlations]) =>
-          decorateData(
-            data,
-            queryResponse,
-            decorateWithLogsResult({ absoluteRange, refreshInterval, queries }),
-            queries,
-            correlations,
-            showCorrelationEditorLinks,
-            defaultCorrelationEditorDatasource
-          )
-        )
+    try {
+      const { defaultCorrelationEditorDatasource, scopedVars, showCorrelationEditorLinks } = await getCorrelationsData(
+        getState(),
+        exploreId
       );
+      const correlations$ = getCorrelations(exploreId);
 
-      newQuerySubscription = newQuerySource.subscribe((data) => {
-        dispatch(queryStreamUpdatedAction({ exploreId, response: data }));
-        runQueriesInFlight.delete(exploreId);
-      });
+      dispatch(updateTime({ exploreId }));
 
-      // If we don't have results saved in cache, run new queries
-    } else {
-      if (!hasNonEmptyQuery(queries) || !datasourceInstance) {
-        runQueriesInFlight.delete(exploreId);
-        return;
+      // We always want to clear cache unless we explicitly pass preserveCache parameter
+      if (preserveCache !== true) {
+        dispatch(clearCache(exploreId));
       }
 
-      if (isPrometheusPane(datasourceInstance, queries)) {
-        trackSignalExplorerExperimentQueriesRun(exploreId, {
-          data_source_type: datasourceInstance.meta.mixed ? 'mixed' : datasourceInstance.type,
-          queries_count: queries.length,
-        });
-      }
-
-      // Some datasource's query builders allow per-query interval limits,
-      // but we're using the datasource interval limit for now
-      const minInterval = datasourceInstance?.interval;
-
-      stopQueryState(querySubscription);
-
-      const queryOptions: QueryOptions = {
-        minInterval,
-        // maxDataPoints is used in:
-        // Loki - used for logs streaming for buffer size, with undefined it falls back to datasource config if it supports that.
-        // Elastic - limits the number of datapoints for the counts query and for logs it has hardcoded limit.
-        // Influx - used to correctly display logs in graph
-        // TODO:unification
-        // maxDataPoints: mode === ExploreMode.Logs && datasourceId === 'loki' ? undefined : containerWidth,
-        maxDataPoints: containerWidth,
-        liveStreaming: live,
-      };
-
-      const timeZone = getTimeZone(getState().user);
-      const transaction = buildQueryTransaction(
-        exploreId,
-        queries,
-        queryOptions,
+      const exploreItemState = getState().explore.panes[exploreId]!;
+      const {
+        datasourceInstance,
+        containerWidth,
+        isLive: live,
         range,
         scanning,
-        timeZone,
-        scopedVars
-      );
+        queryResponse,
+        querySubscription,
+        refreshInterval,
+        absoluteRange,
+        cache,
+        supplementaryQueries,
+      } = exploreItemState;
 
-      dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Loading }));
+      let newQuerySource: Observable<ExplorePanelData>;
+      let newQuerySubscription: SubscriptionLike;
 
-      newQuerySource = combineLatest([
-        runRequest(datasourceInstance, transaction.request)
-          // Simple throttle for live tailing, in case of > 1000 rows per interval we spend about 200ms on processing and
-          // rendering. In case this is optimized this can be tweaked, but also it should be only as fast as user
-          // actually can see what is happening.
-          .pipe(live ? throttleTime(500) : identity),
-        correlations$,
-      ]).pipe(
-        mergeMap(([data, correlations]) =>
-          decorateData(
-            data,
-            queryResponse,
-            decorateWithLogsResult({ absoluteRange, refreshInterval, queries }),
-            queries,
-            correlations,
-            showCorrelationEditorLinks,
-            defaultCorrelationEditorDatasource
+      const queries = exploreItemState.queries.map((query) => ({
+        ...query,
+        datasource: query.datasource || datasourceInstance?.getRef(),
+      }));
+
+      if (datasourceInstance != null) {
+        handleHistory(dispatch, getState().explore, datasourceInstance, queries);
+      }
+
+      const cachedValue = getResultsFromCache(cache, absoluteRange);
+
+      // If we have results saved in cache, we are going to use those results instead of running queries
+      if (cachedValue) {
+        newQuerySource = combineLatest([of(cachedValue), correlations$]).pipe(
+          mergeMap(([data, correlations]) =>
+            decorateData(
+              data,
+              queryResponse,
+              decorateWithLogsResult({ absoluteRange, refreshInterval, queries }),
+              queries,
+              correlations,
+              showCorrelationEditorLinks,
+              defaultCorrelationEditorDatasource
+            )
           )
-        )
-      );
+        );
 
-      newQuerySubscription = newQuerySource.subscribe({
-        next(data) {
-          const exploreState = getState().explore.panes[exploreId];
+        newQuerySubscription = newQuerySource.subscribe((data) => {
           dispatch(queryStreamUpdatedAction({ exploreId, response: data }));
-          if (data.state === LoadingState.Done) {
-            runQueriesInFlight.delete(exploreId);
-          }
+          clearIfCurrentRun();
+        });
 
-          // Keep scanning for results if this was the last scanning transaction
-          if (exploreState!.scanning) {
-            if (data.state === LoadingState.Done && data.series.length === 0) {
-              const range = getShiftedTimeRange(-1, exploreState!.range);
-              dispatch(updateTime({ exploreId, absoluteRange: range }));
-              dispatch(runQueries({ exploreId }));
-            } else if (data.series[0]?.length > 0 || data.state === LoadingState.Done) {
-              // We can stop scanning if we have a result
-              dispatch(scanStopAction({ exploreId }));
+        // If we don't have results saved in cache, run new queries
+      } else {
+        if (!hasNonEmptyQuery(queries) || !datasourceInstance) {
+          clearIfCurrentRun();
+          return;
+        }
+
+        if (isPrometheusPane(datasourceInstance, queries)) {
+          trackSignalExplorerExperimentQueriesRun(exploreId, {
+            data_source_type: datasourceInstance.meta.mixed ? 'mixed' : datasourceInstance.type,
+            queries_count: queries.length,
+          });
+        }
+
+        // Some datasource's query builders allow per-query interval limits,
+        // but we're using the datasource interval limit for now
+        const minInterval = datasourceInstance?.interval;
+
+        stopQueryState(querySubscription);
+
+        const queryOptions: QueryOptions = {
+          minInterval,
+          // maxDataPoints is used in:
+          // Loki - used for logs streaming for buffer size, with undefined it falls back to datasource config if it supports that.
+          // Elastic - limits the number of datapoints for the counts query and for logs it has hardcoded limit.
+          // Influx - used to correctly display logs in graph
+          // TODO:unification
+          // maxDataPoints: mode === ExploreMode.Logs && datasourceId === 'loki' ? undefined : containerWidth,
+          maxDataPoints: containerWidth,
+          liveStreaming: live,
+        };
+
+        const timeZone = getTimeZone(getState().user);
+        const transaction = buildQueryTransaction(
+          exploreId,
+          queries,
+          queryOptions,
+          range,
+          scanning,
+          timeZone,
+          scopedVars
+        );
+
+        dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Loading }));
+
+        newQuerySource = combineLatest([
+          runRequest(datasourceInstance, transaction.request)
+            // Simple throttle for live tailing, in case of > 1000 rows per interval we spend about 200ms on processing and
+            // rendering. In case this is optimized this can be tweaked, but also it should be only as fast as user
+            // actually can see what is happening.
+            .pipe(live ? throttleTime(500) : identity),
+          correlations$,
+        ]).pipe(
+          mergeMap(([data, correlations]) =>
+            decorateData(
+              data,
+              queryResponse,
+              decorateWithLogsResult({ absoluteRange, refreshInterval, queries }),
+              queries,
+              correlations,
+              showCorrelationEditorLinks,
+              defaultCorrelationEditorDatasource
+            )
+          )
+        );
+
+        newQuerySubscription = newQuerySource.subscribe({
+          next(data) {
+            const exploreState = getState().explore.panes[exploreId];
+            dispatch(queryStreamUpdatedAction({ exploreId, response: data }));
+            if (data.state === LoadingState.Done) {
+              clearIfCurrentRun();
             }
-          }
-        },
-        error(error) {
-          dispatch(notifyApp(createErrorNotification('Query processing error', error)));
-          dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Error }));
-          console.error(error);
-          runQueriesInFlight.delete(exploreId);
-        },
-        complete() {
-          // In case we don't get any response at all but the observable completed, make sure we stop loading state.
-          // This is for cases when some queries are noop like running first query after load but we don't have any
-          // actual query input.
-          if (getState().explore.panes[exploreId]!.queryResponse.state === LoadingState.Loading) {
-            dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Done }));
-          }
-          runQueriesInFlight.delete(exploreId);
-        },
-      });
 
-      if (live) {
-        for (const type of supplementaryQueryTypes) {
+            // Keep scanning for results if this was the last scanning transaction
+            if (exploreState!.scanning) {
+              if (data.state === LoadingState.Done && data.series.length === 0) {
+                const range = getShiftedTimeRange(-1, exploreState!.range);
+                dispatch(updateTime({ exploreId, absoluteRange: range }));
+                dispatch(runQueries({ exploreId }));
+              } else if (data.series[0]?.length > 0 || data.state === LoadingState.Done) {
+                // We can stop scanning if we have a result
+                dispatch(scanStopAction({ exploreId }));
+              }
+            }
+          },
+          error(error) {
+            dispatch(notifyApp(createErrorNotification('Query processing error', error)));
+            dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Error }));
+            console.error(error);
+            clearIfCurrentRun();
+          },
+          complete() {
+            // In case we don't get any response at all but the observable completed, make sure we stop loading state.
+            // This is for cases when some queries are noop like running first query after load but we don't have any
+            // actual query input.
+            if (getState().explore.panes[exploreId]!.queryResponse.state === LoadingState.Loading) {
+              dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Done }));
+            }
+            clearIfCurrentRun();
+          },
+        });
+
+        if (live) {
+          for (const type of supplementaryQueryTypes) {
+            dispatch(
+              cleanSupplementaryQueryDataProviderAction({
+                exploreId,
+                type,
+              })
+            );
+            dispatch(cleanSupplementaryQueryAction({ exploreId, type }));
+          }
+        } else {
           dispatch(
-            cleanSupplementaryQueryDataProviderAction({
+            handleSupplementaryQueries({
               exploreId,
-              type,
+              datasourceInstance,
+              transaction,
+              newQuerySource,
+              supplementaryQueries,
+              queries,
+              absoluteRange,
             })
           );
-          dispatch(cleanSupplementaryQueryAction({ exploreId, type }));
         }
-      } else {
-        dispatch(
-          handleSupplementaryQueries({
-            exploreId,
-            datasourceInstance,
-            transaction,
-            newQuerySource,
-            supplementaryQueries,
-            queries,
-            absoluteRange,
-          })
-        );
       }
-    }
 
-    dispatch(queryStoreSubscriptionAction({ exploreId, querySubscription: newQuerySubscription }));
+      dispatch(queryStoreSubscriptionAction({ exploreId, querySubscription: newQuerySubscription }));
+    } catch (error) {
+      clearIfCurrentRun();
+      throw error;
+    }
   }
 );
 
@@ -830,8 +843,9 @@ function chainLogsUpdate<T>(exploreId: string, run: () => Promise<T>): Promise<T
   return thisCall;
 }
 
-// Panes with a runQueries currently in flight; loadMore/includeAdditionalLogs check this directly.
-const runQueriesInFlight = new Set<string>();
+// Panes with a runQueries currently in flight, keyed to a token per run so an older overlapping
+// run's own cleanup can't clear a newer run's marker; loadMore/includeAdditionalLogs check this directly.
+const runQueriesInFlight = new Map<string, symbol>();
 
 // Abort handles for in-flight loadMore/includeAdditionalLogs calls per pane - a Set, since their fetches are
 // unqueued and can overlap.

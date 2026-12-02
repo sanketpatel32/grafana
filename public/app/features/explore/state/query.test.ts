@@ -1,5 +1,5 @@
 import { snakeCase } from 'lodash';
-import { EMPTY, firstValueFrom, interval, Observable, of, Subject, type Unsubscribable } from 'rxjs';
+import { EMPTY, firstValueFrom, interval, Observable, of, Subject, throwError, type Unsubscribable } from 'rxjs';
 import { thunkTester } from 'test/core/thunk/thunkTester';
 import { assertIsDefined } from 'test/helpers/asserts';
 
@@ -1053,6 +1053,108 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
 
     resolveRunQueriesCorrelations();
     await runQueriesCall;
+  });
+
+  it('cancelQueries clears a stale in-flight marker left by a fresh query that never settled', async () => {
+    const { dispatch, getState } = setup();
+    jest.mocked(dataFrameToLogsModel).mockReturnValueOnce({
+      hasUniqueLabels: false,
+      rows: [mockRow('baseline-0'), mockRow('new-1')],
+      meta: [],
+      series: [],
+      queries: [],
+    });
+
+    let resolveRunQueriesCorrelations!: () => void;
+    const runQueriesCorrelationsGate = new Promise<Awaited<ReturnType<typeof queryStateUtils.getCorrelationsData>>>(
+      (resolve) => {
+        resolveRunQueriesCorrelations = () =>
+          resolve({ defaultCorrelationEditorDatasource: undefined, scopedVars: {}, showCorrelationEditorLinks: false });
+      }
+    );
+    jest.mocked(queryStateUtils.getCorrelationsData).mockImplementationOnce(() => runQueriesCorrelationsGate);
+    const runQueriesCall = dispatch(runQueries({ exploreId: 'left' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    dispatch(cancelQueries('left'));
+
+    // Proceeds normally rather than taking the runQueriesInFlight no-op path.
+    await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    expect(dataFrameToLogsModel).toHaveBeenCalled();
+    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('includeAdditionalLogs');
+
+    resolveRunQueriesCorrelations();
+    await runQueriesCall;
+  });
+
+  it('clears the in-flight marker even when runQueries itself fails during setup', async () => {
+    const { dispatch } = setup();
+    jest.mocked(dataFrameToLogsModel).mockReturnValueOnce({
+      hasUniqueLabels: false,
+      rows: [mockRow('baseline-0'), mockRow('new-1')],
+      meta: [],
+      series: [],
+      queries: [],
+    });
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      jest.mocked(queryStateUtils.getCorrelationsData).mockRejectedValueOnce(new Error('setup failed'));
+      const action = await dispatch(runQueries({ exploreId: 'left' }));
+      expect(action.type).toBe('explore/runQueries/rejected');
+
+      // Proceeds normally rather than being stuck behind a marker nothing ever cleared.
+      await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+      expect(dataFrameToLogsModel).toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("an older overlapping runQueries call settling doesn't clear a newer run's in-flight marker", async () => {
+    const { dispatch, query } = setup();
+    jest.mocked(dataFrameToLogsModel).mockReturnValueOnce({
+      hasUniqueLabels: false,
+      rows: [mockRow('baseline-0'), mockRow('new-1')],
+      meta: [],
+      series: [],
+      queries: [],
+    });
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      let resolveA!: () => void;
+      let resolveB!: () => void;
+      const correlationsResult = {
+        defaultCorrelationEditorDatasource: undefined,
+        scopedVars: {},
+        showCorrelationEditorLinks: false,
+      };
+      jest
+        .mocked(queryStateUtils.getCorrelationsData)
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveA = () => resolve(correlationsResult))))
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveB = () => resolve(correlationsResult))));
+      // A's own fetch fails outright - exercises its cleanup path without ever touching logsResult,
+      // so a later includeAdditionalLogs call's delta can only come from a genuine (not short-circuited) merge.
+      query.mockReturnValueOnce(throwError(() => new Error('A failed')));
+
+      const callA = dispatch(runQueries({ exploreId: 'left' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const callB = dispatch(runQueries({ exploreId: 'left' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // A (the older, superseded run) settles first - its own cleanup must not clear B's marker.
+      resolveA();
+      await callA;
+
+      const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+      expect(result).toEqual({ addedUniqueLogs: 0, totalUniqueLogs: 0 }); // short-circuited - B is still in flight
+
+      resolveB();
+      await callB;
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
 
