@@ -580,7 +580,9 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
     runQueriesInFlight.set(exploreId, runToken);
     // Only clears the marker if it's still this run's own token - an overlapping newer run may have replaced it.
     const clearIfCurrentRun = () => {
-      runQueriesInFlight.delete(exploreId);
+      if (runQueriesInFlight.get(exploreId) === runToken) {
+        runQueriesInFlight.delete(exploreId);
+      }
     };
 
     try {
