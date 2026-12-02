@@ -1,6 +1,7 @@
 import { debounce } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
 import { type ListOnItemsRenderedProps } from 'react-window';
+import { type Observable } from 'rxjs';
 
 import { type DataFrame, type LoadingState, type LogRowModel, type TimeRange } from '@grafana/data';
 import { usePluginComponent } from '@grafana/runtime';
@@ -25,9 +26,9 @@ type RenderedLogsWindow = {
 };
 
 /**
- * A callback for an external component to include additional logs into the view.
+ * A callback for an external component to include additional logs into the view. Cancellable via unsubscribe.
  */
-export type IncludeAdditionalLogs = (frames: DataFrame[]) => Promise<IncludeAdditionalLogsResult>;
+export type IncludeAdditionalLogs = (frames: DataFrame[]) => Observable<IncludeAdditionalLogsResult>;
 
 export type IncludeAdditionalLogsResult = {
   addedUniqueLogs: number;

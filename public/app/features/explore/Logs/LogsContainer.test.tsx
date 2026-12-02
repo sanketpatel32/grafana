@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react';
+import { firstValueFrom, Observable } from 'rxjs';
 import { TestProvider } from 'test/helpers/TestProvider';
 
 import {
@@ -154,10 +155,10 @@ describe('LogsContainer', () => {
       callResult = getLastLogsProps().includeAdditionalLogs!([newFrame]);
     });
 
-    // Confirms handleIncludeAdditionalLogs returns the dispatch's promise rather than discarding it.
-    expect(callResult).toBeInstanceOf(Promise);
+    // Confirms handleIncludeAdditionalLogs returns the dispatch's Observable rather than discarding it.
+    expect(callResult).toBeInstanceOf(Observable);
     await act(async () => {
-      await callResult;
+      await firstValueFrom(callResult as Observable<unknown>);
     });
 
     // Confirms the thunk actually dispatched (not just combinePanelData's in-place series mutation) and

@@ -41,6 +41,7 @@ import { updateTimeRange, loadMoreLogs } from '../state/time';
 import { LiveTailControls } from '../useLiveTailControls';
 import { getFieldLinksForExplore } from '../utils/links';
 
+import { type IncludeAdditionalLogs } from './AdaptiveLogsIncludeDroppedLogs';
 import { LiveLogs } from './LiveLogs';
 import { Logs } from './Logs';
 import { LogsCrossFadeTransition } from './utils/LogsCrossFadeTransition';
@@ -183,7 +184,7 @@ const LogsContainer = memo(function LogsContainer({
       return includeAdditionalLogs({ exploreId, frames });
     },
     [exploreId, includeAdditionalLogs]
-  );
+  ) satisfies IncludeAdditionalLogs;
 
   const getLogRowContext = useCallback(
     async (row: LogRowModel, origRow: LogRowModel, options: LogRowContextOptions): Promise<DataQueryResponse> => {

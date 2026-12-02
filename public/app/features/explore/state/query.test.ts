@@ -1,5 +1,5 @@
 import { snakeCase } from 'lodash';
-import { EMPTY, interval, Observable, of, Subject, type Unsubscribable } from 'rxjs';
+import { EMPTY, firstValueFrom, interval, Observable, of, Subject, type Unsubscribable } from 'rxjs';
 import { thunkTester } from 'test/core/thunk/thunkTester';
 import { assertIsDefined } from 'test/helpers/asserts';
 
@@ -24,7 +24,7 @@ import { dataFrameToLogsModel, queryLogsSample, queryLogsVolume } from 'app/feat
 import { LokiQueryDirection, SupportingQueryType } from 'app/features/loki-helpers/types';
 import { AppNotificationSeverity } from 'app/types/appNotifications';
 import { type ExploreItemState } from 'app/types/explore';
-import { type StoreState, type ThunkDispatch } from 'app/types/store';
+import { type StoreState, type ThunkDispatch, type ThunkResult } from 'app/types/store';
 
 import { reducerTester } from '../../../../test/core/redux/reducerTester';
 import * as richHistory from '../../../core/utils/richHistory';
@@ -77,6 +77,11 @@ jest.mock('./utils', () => {
 });
 
 const { testRange, defaultInitialState } = createDefaultInitialState();
+
+// Runs an Observable-returning thunk to completion and resolves with its single value.
+function toPromise<T>(dispatch: ThunkDispatch, action: ThunkResult<Observable<T>>): Promise<T> {
+  return firstValueFrom(dispatch(action));
+}
 
 const exploreId = 'left';
 const cleanUpMock = jest.fn();
@@ -516,7 +521,7 @@ describe('includeAdditionalLogs', () => {
       queries: [],
     });
 
-    await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
 
     // Confirms the thunk actually dispatched (not just combinePanelData's in-place series mutation).
     const { logsResult, logsResultChangeSource, includedAdditionalLogsCount } = getState().explore.panes.left!;
@@ -539,7 +544,7 @@ describe('includeAdditionalLogs', () => {
       bucketSize: 999,
     });
 
-    await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const { logsResult, includedAdditionalLogsCount, logsResultChangeSource } = getState().explore.panes.left!;
@@ -562,7 +567,7 @@ describe('includeAdditionalLogs', () => {
       queries: [],
     });
 
-    const result = await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
 
     expect(result).toEqual({ addedUniqueLogs: 0, totalUniqueLogs: 0 });
     const { logsResult, includedAdditionalLogsCount } = getState().explore.panes.left!;
@@ -581,7 +586,7 @@ describe('includeAdditionalLogs', () => {
       series: [],
       queries: [],
     });
-    await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     // A second include, now merging on top of the first merge's own (already-larger) result.
@@ -592,7 +597,7 @@ describe('includeAdditionalLogs', () => {
       series: [],
       queries: [],
     });
-    const result = await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(result).toEqual({ addedUniqueLogs: 4, totalUniqueLogs: 7 });
@@ -621,8 +626,8 @@ describe('includeAdditionalLogs', () => {
     });
 
     // Fire both without awaiting the first - this is what actually exercises the serialization.
-    const callA = dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
-    const callB = dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const callA = toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const callB = toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
     const [resultA, resultB] = await Promise.all([callA, callB]);
 
     expect(resultA).toEqual({ addedUniqueLogs: 3, totalUniqueLogs: 3 });
@@ -661,7 +666,7 @@ describe('includeAdditionalLogs', () => {
       queries: [],
     });
 
-    const result = await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
 
     expect(result).toEqual({ addedUniqueLogs: 3, totalUniqueLogs: 3 });
     expect(getState().explore.panes.left!.includedAdditionalLogsCount).toBe(3);
@@ -677,7 +682,7 @@ describe('includeAdditionalLogs', () => {
       queries: [],
     });
 
-    const result = await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
 
     expect(result).toEqual({ addedUniqueLogs: 1, totalUniqueLogs: 1 });
   });
@@ -686,7 +691,7 @@ describe('includeAdditionalLogs', () => {
     const { dispatch, getState } = setup();
     const nonLogFrame = { refId: 'A', fields: [], length: 0, meta: { preferredVisualisationType: 'trace' as const } };
 
-    const result = await dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [nonLogFrame] }));
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [nonLogFrame] }));
 
     expect(result).toEqual({ addedUniqueLogs: 0, totalUniqueLogs: 0 });
     expect(getState().explore.panes.left!.includedAdditionalLogsCount).toBeFalsy();
@@ -698,9 +703,9 @@ describe('includeAdditionalLogs', () => {
     try {
       const { dispatch, getState } = setupWithBaseline();
 
-      await expect(dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }))).rejects.toThrow(
-        'correlations setup failed'
-      );
+      await expect(
+        toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }))
+      ).rejects.toThrow('correlations setup failed');
 
       const notifications = Object.values(getState().appNotifications.byId);
       expect(notifications.some((n) => n.severity === AppNotificationSeverity.Error)).toBe(true);
@@ -717,15 +722,51 @@ describe('includeAdditionalLogs', () => {
         throw new Error('boom');
       });
 
-      await expect(dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }))).rejects.toThrow(
-        'boom'
-      );
+      await expect(
+        toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }))
+      ).rejects.toThrow('boom');
 
       const notifications = Object.values(getState().appNotifications.byId);
       expect(notifications.some((n) => n.severity === AppNotificationSeverity.Error)).toBe(true);
     } finally {
       consoleErrorSpy.mockRestore();
     }
+  });
+
+  it('unsubscribing the returned Observable cancels it directly, even if correlations later resolve', async () => {
+    const { dispatch, getState } = setupWithBaseline();
+    jest.mocked(dataFrameToLogsModel).mockReturnValueOnce({
+      hasUniqueLabels: false,
+      rows: [...baselineRows, mockRow('new-1')],
+      meta: [],
+      series: [],
+      queries: [],
+    });
+
+    // Gate correlations so unsubscribing can happen before the merge ever has a chance to run.
+    let resolveCorrelations!: () => void;
+    const correlationsGate = new Promise<Awaited<ReturnType<typeof queryStateUtils.getCorrelationsData>>>((resolve) => {
+      resolveCorrelations = () =>
+        resolve({ defaultCorrelationEditorDatasource: undefined, scopedVars: {}, showCorrelationEditorLinks: false });
+    });
+    jest.mocked(queryStateUtils.getCorrelationsData).mockImplementationOnce(() => correlationsGate);
+
+    const observer = { next: jest.fn(), error: jest.fn(), complete: jest.fn() };
+    const subscription = dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] })).subscribe(
+      observer
+    );
+
+    // This is the real caller-facing cancel lever (e.g. a "Cancel" button) - not a fresh query.
+    subscription.unsubscribe();
+    resolveCorrelations();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(observer.next).not.toHaveBeenCalled();
+    expect(observer.complete).not.toHaveBeenCalled();
+    expect(observer.error).not.toHaveBeenCalled();
+    const { logsResult, includedAdditionalLogsCount } = getState().explore.panes.left!;
+    expect(logsResult!.rows.length).toBe(baselineRows.length);
+    expect(includedAdditionalLogsCount).toBe(0);
   });
 });
 
@@ -779,12 +820,22 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     jest.mocked(dataFrameToLogsModel).mockReset();
   });
 
-  it('combines an includeAdditionalLogs merge and an overlapping loadMore merge, regardless of which settles first', async () => {
+  it('combines an includeAdditionalLogs merge onto a loadMore merge that already landed', async () => {
     const { dispatch, getState, query } = setup();
-    jest.mocked(dataFrameToLogsModel).mockReturnValue({ hasUniqueLabels: false, rows: [], queries: [] } as never);
+    // Each call returns a row no prior call has ever produced, so includeAdditionalLogs's own delta is
+    // non-zero even though its "previous" is loadMore's already-dispatched result, not the original baseline -
+    // this is what actually proves its dispatch fires, rather than being skipped at the `if (response)` guard.
+    let callCount = 0;
+    jest.mocked(dataFrameToLogsModel).mockImplementation(() => {
+      callCount += 1;
+      return {
+        hasUniqueLabels: false,
+        rows: [mockRow('baseline-0'), mockRow(`extra-${callCount}`)],
+        queries: [],
+      } as never;
+    });
 
-    // Gate includeAdditionalLogs's own correlations step so we can release it in the same tick as loadMore's
-    // fetch below, rather than letting one finish long before the other starts.
+    // Gate includeAdditionalLogs's own correlations step so loadMore is guaranteed to land first.
     let resolveIncludeCorrelations!: () => void;
     const includeCorrelationsGate = new Promise<Awaited<ReturnType<typeof queryStateUtils.getCorrelationsData>>>(
       (resolve) => {
@@ -803,14 +854,7 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
         { name: 'labels', type: FieldType.other, values: [{}] },
       ],
     });
-    const includeCall = dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [includedFrame] }));
-
-    const loadMoreSubject = new Subject<{ data: unknown[]; state: LoadingState }>();
-    query.mockReturnValueOnce(loadMoreSubject);
-    const loadMoreCall = dispatch(
-      runLoadMoreLogsQueries({ exploreId: 'left', absoluteRange: { from: 1_000, to: 20_000 } })
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const includeCall = toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [includedFrame] }));
 
     const loadedFrame = toDataFrame({
       refId: 'A',
@@ -821,21 +865,24 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
         { name: 'labels', type: FieldType.other, values: [{}] },
       ],
     });
-    // Released together, with no await in between.
-    resolveIncludeCorrelations();
-    loadMoreSubject.next({ data: [loadedFrame], state: LoadingState.Done });
-    loadMoreSubject.complete();
-    await Promise.all([includeCall, loadMoreCall]);
+    query.mockReturnValue(of({ data: [loadedFrame], state: LoadingState.Done }));
+    // loadMore's own fetch is unqueued and fast, so it lands first - include is still waiting on its gate.
+    await dispatch(runLoadMoreLogsQueries({ exploreId: 'left', absoluteRange: { from: 1_000, to: 20_000 } }));
+    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('loadMore');
 
-    // Both contributions must survive, regardless of which merge happened to settle last.
+    resolveIncludeCorrelations();
+    await includeCall;
+
+    // include's dispatch must have fired too - proving its delta wasn't computed against a stale/empty
+    // baseline that made it look like nothing new to add.
+    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('includeAdditionalLogs');
     const lineValues = getState().explore.panes.left!.queryResponse.series[0].fields.find(
       (f) => f.name === 'Line'
     )?.values;
-    expect(lineValues).toHaveLength(3);
     expect(lineValues).toEqual(expect.arrayContaining(['included line', 'loaded line', 'original line']));
   });
 
-  it("combines loadMore's merge with whatever a fresh query already landed, instead of discarding or regressing it", async () => {
+  it('cancels an in-flight loadMore when a fresh query lands, instead of letting it merge onto a replaced baseline', async () => {
     const { dispatch, getState, query } = setup();
     jest.mocked(dataFrameToLogsModel).mockReturnValue({ hasUniqueLabels: false, rows: [], queries: [] } as never);
 
@@ -865,7 +912,7 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     await dispatch(runQueries({ exploreId: 'left' }));
     expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual(['fresh query line']);
 
-    // Only now does loadMore's own, later-arriving fetch resolve.
+    // loadMore's fetch subscription was torn down by the fresh query's cancellation - this is inert.
     const loadedFrame = toDataFrame({
       refId: 'A',
       meta: { preferredVisualisationType: 'logs' },
@@ -879,12 +926,9 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     loadMoreSubject.complete();
     await loadMoreCall;
 
-    // loadMore read pane state fresh at its own merge turn, so it builds on the fresh query's result.
-    expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual([
-      'loaded line',
-      'fresh query line',
-    ]);
-    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('loadMore');
+    // loadMore never merges or dispatches - the fresh query's result is the only thing that survives.
+    expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual(['fresh query line']);
+    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('query');
   });
 
   it("does not unsubscribe the main query's own subscription when loadMore runs", async () => {
@@ -901,7 +945,7 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     expect(unsubscribe).not.toHaveBeenCalled();
   });
 
-  it("combines includeAdditionalLogs's merge with whatever a fresh query already landed, instead of discarding or regressing it", async () => {
+  it('cancels an in-flight includeAdditionalLogs when a fresh query lands, instead of letting it merge onto a replaced baseline', async () => {
     const { dispatch, getState, query } = setup();
     // Distinct, non-empty rows for each decorate call, so buildIncludedLogsResponse computes a non-zero delta -
     // same baseline rows for the fresh query's own call (mirrors the setup's own baseline), then +1 for include's.
@@ -933,7 +977,7 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
         { name: 'labels', type: FieldType.other, values: [{}] },
       ],
     });
-    const includeCall = dispatch(includeAdditionalLogs({ exploreId: 'left', frames: [includedFrame] }));
+    const includeCall = toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [includedFrame] }));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const lineValuesOf = (series: Array<ReturnType<typeof toDataFrame>>) =>
@@ -953,16 +997,13 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     await dispatch(runQueries({ exploreId: 'left' }));
     expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual(['fresh query line']);
 
-    // Only now does includeAdditionalLogs resume.
+    // includeAdditionalLogs resumes, but it was cancelled by the fresh query while paused - this is inert.
     resolveIncludeCorrelations();
     await includeCall;
 
-    // includeAdditionalLogs read pane state fresh at its own merge turn, so it builds on the fresh query's result.
-    expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual([
-      'included line',
-      'fresh query line',
-    ]);
-    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('includeAdditionalLogs');
+    // includeAdditionalLogs never merges or dispatches - the fresh query's result is the only thing that survives.
+    expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual(['fresh query line']);
+    expect(getState().explore.panes.left!.logsResultChangeSource).toBe('query');
   });
 });
 
