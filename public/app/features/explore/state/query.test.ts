@@ -1005,6 +1005,55 @@ describe('includeAdditionalLogs / runLoadMoreLogsQueries serialization', () => {
     expect(lineValuesOf(getState().explore.panes.left!.queryResponse.series)).toEqual(['fresh query line']);
     expect(getState().explore.panes.left!.logsResultChangeSource).toBe('query');
   });
+
+  it('makes loadMore a no-op while a fresh query is still in its own correlations setup', async () => {
+    const { dispatch, query } = setup();
+
+    let resolveRunQueriesCorrelations!: () => void;
+    const runQueriesCorrelationsGate = new Promise<Awaited<ReturnType<typeof queryStateUtils.getCorrelationsData>>>(
+      (resolve) => {
+        resolveRunQueriesCorrelations = () =>
+          resolve({ defaultCorrelationEditorDatasource: undefined, scopedVars: {}, showCorrelationEditorLinks: false });
+      }
+    );
+    jest.mocked(queryStateUtils.getCorrelationsData).mockImplementationOnce(() => runQueriesCorrelationsGate);
+
+    const runQueriesCall = dispatch(runQueries({ exploreId: 'left' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(query).not.toHaveBeenCalled();
+
+    // loadMore starts after cancelPendingLogsUpdates already ran, but the fresh query hasn't landed yet.
+    await dispatch(runLoadMoreLogsQueries({ exploreId: 'left', absoluteRange: { from: 1_000, to: 20_000 } }));
+    expect(query).not.toHaveBeenCalled();
+
+    resolveRunQueriesCorrelations();
+    await runQueriesCall;
+  });
+
+  it('makes includeAdditionalLogs a no-op while a fresh query is still in its own correlations setup', async () => {
+    const { dispatch, getState } = setup();
+
+    let resolveRunQueriesCorrelations!: () => void;
+    const runQueriesCorrelationsGate = new Promise<Awaited<ReturnType<typeof queryStateUtils.getCorrelationsData>>>(
+      (resolve) => {
+        resolveRunQueriesCorrelations = () =>
+          resolve({ defaultCorrelationEditorDatasource: undefined, scopedVars: {}, showCorrelationEditorLinks: false });
+      }
+    );
+    jest.mocked(queryStateUtils.getCorrelationsData).mockImplementationOnce(() => runQueriesCorrelationsGate);
+
+    const runQueriesCall = dispatch(runQueries({ exploreId: 'left' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // includeAdditionalLogs starts after cancelPendingLogsUpdates already ran, but before the fresh query lands.
+    const result = await toPromise(dispatch, includeAdditionalLogs({ exploreId: 'left', frames: [stubLogsFrame] }));
+    expect(result).toEqual({ addedUniqueLogs: 0, totalUniqueLogs: 0 });
+    expect(dataFrameToLogsModel).not.toHaveBeenCalled();
+    expect(getState().explore.panes.left!.logsResultChangeSource).not.toBe('includeAdditionalLogs');
+
+    resolveRunQueriesCorrelations();
+    await runQueriesCall;
+  });
 });
 
 describe('includeAdditionalLogs / queryStreamUpdatedAction reducer', () => {

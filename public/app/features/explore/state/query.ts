@@ -566,6 +566,7 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
   'explore/runQueries',
   async ({ exploreId, preserveCache }, { dispatch, getState }) => {
     // A fresh query supersedes any loadMore/includeAdditionalLogs still in flight.
+    runQueriesInFlight.add(exploreId);
     cancelPendingLogsUpdates(exploreId);
 
     // Running cancel queries when Explore is scanning will cancel the scanning state
@@ -634,11 +635,13 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
 
       newQuerySubscription = newQuerySource.subscribe((data) => {
         dispatch(queryStreamUpdatedAction({ exploreId, response: data }));
+        runQueriesInFlight.delete(exploreId);
       });
 
       // If we don't have results saved in cache, run new queries
     } else {
       if (!hasNonEmptyQuery(queries) || !datasourceInstance) {
+        runQueriesInFlight.delete(exploreId);
         return;
       }
 
@@ -705,6 +708,9 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
         next(data) {
           const exploreState = getState().explore.panes[exploreId];
           dispatch(queryStreamUpdatedAction({ exploreId, response: data }));
+          if (data.state === LoadingState.Done) {
+            runQueriesInFlight.delete(exploreId);
+          }
 
           // Keep scanning for results if this was the last scanning transaction
           if (exploreState!.scanning) {
@@ -722,6 +728,7 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
           dispatch(notifyApp(createErrorNotification('Query processing error', error)));
           dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Error }));
           console.error(error);
+          runQueriesInFlight.delete(exploreId);
         },
         complete() {
           // In case we don't get any response at all but the observable completed, make sure we stop loading state.
@@ -730,6 +737,7 @@ export const runQueries = createAsyncThunk<void, RunQueriesOptions>(
           if (getState().explore.panes[exploreId]!.queryResponse.state === LoadingState.Loading) {
             dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Done }));
           }
+          runQueriesInFlight.delete(exploreId);
         },
       });
 
@@ -822,6 +830,9 @@ function chainLogsUpdate<T>(exploreId: string, run: () => Promise<T>): Promise<T
   return thisCall;
 }
 
+// Panes with a runQueries currently in flight; loadMore/includeAdditionalLogs check this directly.
+const runQueriesInFlight = new Set<string>();
+
 // Abort handles for in-flight loadMore/includeAdditionalLogs calls per pane - a Set, since their fetches are
 // unqueued and can overlap.
 const logsUpdateAbortControllers = new Map<string, Set<AbortController>>();
@@ -852,6 +863,13 @@ export const includeAdditionalLogs = (
 
     // Unsubscribing cancels this mid-flight via the same abort controller.
     return new Observable<IncludeAdditionalLogsResult>((subscriber) => {
+      if (runQueriesInFlight.has(exploreId)) {
+        const previousCount = getState().explore.panes[exploreId]?.includedAdditionalLogsCount ?? 0;
+        subscriber.next({ addedUniqueLogs: 0, totalUniqueLogs: previousCount });
+        subscriber.complete();
+        return;
+      }
+
       const abortController = new AbortController();
       registerLogsUpdateAbortController(exploreId, abortController);
 
@@ -953,6 +971,10 @@ interface RunLoadMoreLogsQueriesOptions {
 export const runLoadMoreLogsQueries = createAsyncThunk<void, RunLoadMoreLogsQueriesOptions>(
   'explore/runLoadMoreQueries',
   async ({ exploreId, absoluteRange }, { dispatch, getState }) => {
+    if (runQueriesInFlight.has(exploreId)) {
+      return;
+    }
+
     // Doesn't touch the main query's own subscription or loading state, unlike cancelQueries.
     dispatch(stopScanningAndSupplementaryQueries(exploreId));
 
@@ -1070,6 +1092,9 @@ export const runLoadMoreLogsQueries = createAsyncThunk<void, RunLoadMoreLogsQuer
           defaultCorrelationEditorDatasource
         );
         const data = await firstValueFrom(merged$);
+        if (abortController.signal.aborted) {
+          return;
+        }
         dispatch(queryStreamUpdatedAction({ exploreId, response: data, logsResultChangeSource: 'loadMore' }));
         dispatch(changeLoadingStateAction({ exploreId, loadingState: LoadingState.Done }));
       });
