@@ -23,6 +23,7 @@ import (
 	"github.com/grafana/grafana/pkg/registry/apps/plugins"
 	"github.com/grafana/grafana/pkg/registry/apps/quotas"
 	"github.com/grafana/grafana/pkg/registry/apps/shorturl"
+	"github.com/grafana/grafana/pkg/registry/apps/x"
 	"github.com/grafana/grafana/pkg/services/apiserver"
 	"github.com/grafana/grafana/pkg/services/apiserver/builder"
 	"github.com/grafana/grafana/pkg/services/apiserver/builder/runner"
@@ -49,6 +50,7 @@ func ProvideAppInstallers(
 	alertingHistorianAppInstaller *historian.AppInstaller,
 	quotasAppInstaller *quotas.QuotasAppInstaller,
 	dashvalidatorAppInstaller *dashvalidator.DashValidatorAppInstaller,
+	xAppInstaller *x.AppInstaller,
 ) []appsdkapiserver.AppInstaller {
 	installers := []appsdkapiserver.AppInstaller{
 		playlistAppInstaller,
@@ -88,6 +90,9 @@ func ProvideAppInstallers(
 	// The dashboard validator is always registered; its authorizer evaluates
 	// the dashboardValidatorApp OpenFeature flag on every request.
 	installers = append(installers, dashvalidatorAppInstaller)
+
+	// Its only version isn't served unless runtime_config enables it.
+	installers = append(installers, xAppInstaller)
 
 	// Applications under active development should be disabled by default
 	// and enabled in a dedicated section of **config.ini**.

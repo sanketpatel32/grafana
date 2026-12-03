@@ -28,6 +28,7 @@ replace (
 	github.com/grafana/grafana/apps/secret => ./apps/secret
 	github.com/grafana/grafana/apps/shorturl => ./apps/shorturl
 	github.com/grafana/grafana/apps/userstorage => ./apps/userstorage
+	github.com/grafana/grafana/apps/x => ./apps/x
 
 	// Packages
 	github.com/grafana/grafana/pkg/apimachinery => ./pkg/apimachinery
@@ -175,6 +176,7 @@ require (
 	github.com/grafana/grafana/apps/secret v0.0.0 // @grafana/grafana-operator-experience-squad
 	github.com/grafana/grafana/apps/shorturl v0.0.0 // @grafana/sharing-squad
 	github.com/grafana/grafana/apps/userstorage v0.0.0 // @grafana/grafana-app-platform-squad @grafana/grafana-catalog
+	github.com/grafana/grafana/apps/x v0.0.0 // @grafana/grafana-app-platform-squad
 	github.com/grafana/grafana/pkg/apimachinery v0.0.0 // @grafana/grafana-app-platform-squad
 	github.com/grafana/grafana/pkg/apiserver v0.0.0 // @grafana/grafana-app-platform-squad
 	github.com/grafana/grafana/pkg/infra/features v0.0.0 // @grafana/grafana-backend-services-squad

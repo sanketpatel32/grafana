@@ -29,6 +29,7 @@ use (
 	./apps/secret
 	./apps/shorturl
 	./apps/userstorage
+	./apps/x
 	./pkg/apimachinery
 	./pkg/apiserver
 	./pkg/build/wire // skip:golangci-lint
