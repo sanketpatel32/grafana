@@ -96,9 +96,13 @@ func TestValidateApiGroup(t *testing.T) {
 		},
 		"longest name and namespace": {
 			mutate: func(g *xv0alpha1.ApiGroup) {
-				g.Name = strings.Repeat("a", 63)
+				g.Name = strings.Repeat("a", 15)
 				g.Namespace = strings.Repeat("b", 63)
 			},
+		},
+		"name too long": {
+			mutate:  func(g *xv0alpha1.ApiGroup) { g.Name = strings.Repeat("a", 16) },
+			wantErr: "must be at most 15 characters",
 		},
 		"missing title": {
 			mutate:  func(g *xv0alpha1.ApiGroup) { g.Spec.Title = " " },
@@ -188,16 +192,34 @@ func TestValidateKindDefinition(t *testing.T) {
 			},
 			wantErr: "invalid schema",
 		},
-		"plural too long for RBAC actions": {
-			// Each label fits, but the action <group>/<plural>:delete is 212 characters.
+		"longest names": {
+			// The longest RBAC action, <group>/<plural>:delete, is 132 characters.
 			mutate: func(k *xv0alpha1.KindDefinition) {
 				k.Namespace = strings.Repeat("b", 63)
-				k.Spec.Group = strings.Repeat("a", 63)
-				k.Spec.Plural = strings.Repeat("c", 63)
+				k.Spec.Group = strings.Repeat("a", 15)
+				k.Spec.Kind = "K" + strings.Repeat("k", 30)
+				k.Spec.Plural = strings.Repeat("c", 31)
 				k.Name = manifests.KindName(k.Spec.Plural, k.Spec.Group)
 			},
-			storedGroup: strings.Repeat("a", 63),
-			wantErr:     "RBAC actions would be 212 characters, over 190",
+			storedGroup: strings.Repeat("a", 15),
+		},
+		"group too long": {
+			mutate: func(k *xv0alpha1.KindDefinition) {
+				k.Spec.Group = strings.Repeat("a", 16)
+				k.Name = manifests.KindName(k.Spec.Plural, k.Spec.Group)
+			},
+			wantErr: "spec.group \"aaaaaaaaaaaaaaaa\" must be at most 15 characters",
+		},
+		"kind too long": {
+			mutate:  func(k *xv0alpha1.KindDefinition) { k.Spec.Kind = "K" + strings.Repeat("k", 31) },
+			wantErr: "must be at most 31 characters",
+		},
+		"plural too long": {
+			mutate: func(k *xv0alpha1.KindDefinition) {
+				k.Spec.Plural = strings.Repeat("c", 32)
+				k.Name = manifests.KindName(k.Spec.Plural, k.Spec.Group)
+			},
+			wantErr: "must be at most 31 characters",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

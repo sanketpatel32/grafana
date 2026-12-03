@@ -15,10 +15,12 @@ kindDefinitionv0alpha1: kindDefinitionKind & {
 	schema: {
 		spec: {
 			// group is the name of an ApiGroup in the same namespace.
+			// It is a DNS label of at most 15 characters.
 			group: string
-			// kind is the declared kind's name, such as Widget.
+			// kind is the declared kind's name, such as Widget. At most 31 characters.
 			kind: string
 			// plural is the lowercase resource name in the API path, such as widgets.
+			// It is a DNS label of at most 31 characters.
 			plural: string
 			// folderScoped places objects of the declared kind in folders.
 			folderScoped?: bool

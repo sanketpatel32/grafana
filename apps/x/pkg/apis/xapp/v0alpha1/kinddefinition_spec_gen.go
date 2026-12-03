@@ -27,10 +27,12 @@ func (KindDefinitionKindVersion) OpenAPIModelName() string {
 // +k8s:openapi-gen=true
 type KindDefinitionSpec struct {
 	// group is the name of an ApiGroup in the same namespace.
+	// It is a DNS label of at most 15 characters.
 	Group string `json:"group"`
-	// kind is the declared kind's name, such as Widget.
+	// kind is the declared kind's name, such as Widget. At most 31 characters.
 	Kind string `json:"kind"`
 	// plural is the lowercase resource name in the API path, such as widgets.
+	// It is a DNS label of at most 31 characters.
 	Plural string `json:"plural"`
 	// folderScoped places objects of the declared kind in folders.
 	FolderScoped *bool `json:"folderScoped,omitempty"`

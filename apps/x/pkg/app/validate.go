@@ -16,15 +16,14 @@ import (
 	"github.com/grafana/grafana/apps/x/pkg/manifests"
 )
 
+// These limits also keep each declared kind's RBAC actions, <group>/<plural>:<verb>,
+// within the 190-character action column: the longest is 132 characters.
 const (
-	// maxActionLength is the length of the RBAC action column. Each declared kind's
-	// actions are <group>/<plural>:<verb>.
-	maxActionLength = 190
-	// longestVerb is the longest verb in the actions of the declared kinds' roles.
-	longestVerb = "delete"
+	maxGroupNameLength = 15
+	maxKindNameLength  = 31
 )
 
-var kindNamePattern = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]{0,62}$`)
+var kindNamePattern = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*$`)
 
 type apiGroupGetter interface {
 	Get(ctx context.Context, id resource.Identifier) (*xv0alpha1.ApiGroup, error)
@@ -56,8 +55,8 @@ func (v *validator) validateApiGroup(ctx context.Context, req *app.AdmissionRequ
 }
 
 func validateApiGroupFields(obj *xv0alpha1.ApiGroup) error {
-	if errs := validation.IsDNS1123Label(obj.Name); len(errs) > 0 {
-		return fmt.Errorf("name %q must be a DNS label: %s", obj.Name, strings.Join(errs, "; "))
+	if err := validateGroupName("name", obj.Name); err != nil {
+		return err
 	}
 	group := manifests.GroupName(obj.Name, obj.Namespace)
 	if errs := validation.IsDNS1123Subdomain(group); len(errs) > 0 {
@@ -128,22 +127,25 @@ func (v *validator) validateKindDefinition(ctx context.Context, req *app.Admissi
 
 func validateKindDefinitionFields(obj *xv0alpha1.KindDefinition) error {
 	spec := obj.Spec
-	if errs := validation.IsDNS1123Label(spec.Group); len(errs) > 0 {
-		return fmt.Errorf("spec.group %q must be a DNS label: %s", spec.Group, strings.Join(errs, "; "))
+	if err := validateGroupName("spec.group", spec.Group); err != nil {
+		return err
 	}
 	if !kindNamePattern.MatchString(spec.Kind) {
 		return fmt.Errorf("spec.kind %q must match %s", spec.Kind, kindNamePattern)
 	}
+	if len(spec.Kind) > maxKindNameLength {
+		return fmt.Errorf("spec.kind %q must be at most %d characters", spec.Kind, maxKindNameLength)
+	}
 	if errs := validation.IsDNS1123Label(spec.Plural); len(errs) > 0 {
 		return fmt.Errorf("spec.plural %q must be a DNS label: %s", spec.Plural, strings.Join(errs, "; "))
+	}
+	if len(spec.Plural) > maxKindNameLength {
+		return fmt.Errorf("spec.plural %q must be at most %d characters", spec.Plural, maxKindNameLength)
 	}
 	if want := manifests.KindName(spec.Plural, spec.Group); obj.Name != want {
 		return fmt.Errorf("name must be %q (<spec.plural>.<spec.group>)", want)
 	}
 	group := manifests.GroupName(spec.Group, obj.Namespace)
-	if n := len(actionFor(group, spec.Plural)); n > maxActionLength {
-		return fmt.Errorf("group %q and plural %q are too long: their RBAC actions would be %d characters, over %d", group, spec.Plural, n, maxActionLength)
-	}
 
 	kind, err := manifests.KindManifest(obj)
 	if err != nil {
@@ -165,6 +167,12 @@ func validateKindDefinitionFields(obj *xv0alpha1.KindDefinition) error {
 	return nil
 }
 
-func actionFor(group, plural string) string {
-	return group + "/" + plural + ":" + longestVerb
+func validateGroupName(field, name string) error {
+	if errs := validation.IsDNS1123Label(name); len(errs) > 0 {
+		return fmt.Errorf("%s %q must be a DNS label: %s", field, name, strings.Join(errs, "; "))
+	}
+	if len(name) > maxGroupNameLength {
+		return fmt.Errorf("%s %q must be at most %d characters", field, name, maxGroupNameLength)
+	}
+	return nil
 }
